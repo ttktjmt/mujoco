@@ -451,5 +451,148 @@ TEST(InteractionTest, MovePerturbTracksCursorAndRotatesIsotropicallyInLandscape)
   mj_deleteModel(m);
 }
 
+// Projects `point` with `camera` into a viewport of the given aspect ratio,
+// normalized with a top-left origin (the inverse of the pick ray).
+void ProjectToViewport(const mjrCamera& camera, float aspect_ratio, const mjtNum point[3],
+                       mjtNum* x, mjtNum* y) {
+  const mjtNum pos[3] = {camera.pos[0], camera.pos[1], camera.pos[2]};
+  const mjtNum forward[3] = {camera.forward[0], camera.forward[1], camera.forward[2]};
+  const mjtNum up[3] = {camera.up[0], camera.up[1], camera.up[2]};
+  mjtNum right[3], dif[3];
+  mju_cross(right, forward, up);
+  mju_sub3(dif, point, pos);
+  const mjtNum depth = mju_dot3(dif, forward);
+  const mjtNum u = mju_dot3(dif, right) * camera.frustum_near / depth;
+  const mjtNum v = mju_dot3(dif, up) * camera.frustum_near / depth;
+  const mjtNum height = camera.frustum_top - camera.frustum_bottom;
+  const mjtNum half_width =
+      camera.frustum_width ? camera.frustum_width : 0.5 * aspect_ratio * height;
+  *x = ((u - camera.frustum_center) / half_width + 1) / 2;
+  *y = 1 - (v - camera.frustum_bottom) / height;
+}
+
+class DragPerturbTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    static constexpr char kXml[] = R"(
+    <mujoco>
+      <visual>
+        <global fovy="45"/>
+      </visual>
+      <worldbody>
+        <body name="box" pos="0 0 0.5">
+          <freejoint/>
+          <geom type="box" size="0.1 0.1 0.1"/>
+        </body>
+      </worldbody>
+    </mujoco>
+    )";
+    std::array<char, 1024> error;
+    mjSpec* spec = mj_parseXMLString(kXml, nullptr, error.data(), error.size());
+    ASSERT_NE(spec, nullptr) << error.data();
+    m_ = mj_compile(spec, nullptr);
+    mj_deleteSpec(spec);
+    ASSERT_NE(m_, nullptr);
+    d_ = mj_makeData(m_);
+    mj_forward(m_, d_);
+
+    mjv_defaultFreeCamera(m_, &cam_);
+    cam_.lookat[0] = 0.0;
+    cam_.lookat[1] = 0.0;
+    cam_.lookat[2] = 0.5;
+    cam_.distance = 2.0;
+    cam_.azimuth = 90.0;
+  }
+
+  void TearDown() override {
+    mj_deleteData(d_);
+    mj_deleteModel(m_);
+  }
+
+  mjvPerturb Grab(mjtPertBit active) {
+    mjvPerturb pert;
+    mjv_defaultPerturb(&pert);
+    pert.select = 1;
+    InitPerturb(m_, d_, &cam_, &pert, active);
+    return pert;
+  }
+
+  mjModel* m_ = nullptr;
+  mjData* d_ = nullptr;
+  mjvCamera cam_;
+};
+
+TEST_F(DragPerturbTest, TracksCursorWhenLookingDown) {
+  // Looking down at 60 deg, MovePerturb covers only half of a vertical drag.
+  cam_.elevation = -60.0;
+  const float aspect_ratio = 1.6f;
+  const mjrCamera view = ViewCamera(m_, d_, &cam_, aspect_ratio);
+  for (mjtMouse action : {mjMOUSE_MOVE_V, mjMOUSE_MOVE_H}) {
+    SCOPED_TRACE(action == mjMOUSE_MOVE_V ? "MOVE_V" : "MOVE_H");
+    mjvPerturb pert = Grab(mjPERT_TRANSLATE);
+    const mjtNum start[3] = {pert.refselpos[0], pert.refselpos[1], pert.refselpos[2]};
+    mjtNum x, y;
+    ProjectToViewport(view, aspect_ratio, pert.refselpos, &x, &y);
+
+    mjvPerturb relative = pert;
+    const mjtNum dx = 0.02, dy = -0.015;
+    for (int i = 0; i < 10; i++) {
+      x += dx;
+      y += dy;
+      DragPerturb(m_, d_, &cam_, &pert, action, x, y, dx, dy, aspect_ratio);
+      MovePerturb(m_, d_, &cam_, &relative, action, dx, dy, aspect_ratio);
+
+      mjtNum px, py;
+      ProjectToViewport(view, aspect_ratio, pert.refselpos, &px, &py);
+      EXPECT_NEAR(px, x, 1e-5);
+      EXPECT_NEAR(py, y, 1e-5);
+    }
+
+    // The reference point stays on the drag plane and moves the body frame.
+    if (action == mjMOUSE_MOVE_V) {
+      EXPECT_NEAR(pert.refselpos[1], start[1], 1e-5);
+    } else {
+      EXPECT_NEAR(pert.refselpos[2], start[2], 1e-5);
+    }
+    EXPECT_NEAR(pert.refpos[0] - d_->xipos[3], pert.refselpos[0] - start[0], 1e-5);
+
+    // MovePerturb's relative motion falls behind the 0.15 vertical drag: by
+    // 0.066 on the vertical plane and by 0.028 on the horizontal plane.
+    mjtNum rx, ry;
+    ProjectToViewport(view, aspect_ratio, relative.refselpos, &rx, &ry);
+    EXPECT_GT(mju_abs(ry - y), action == mjMOUSE_MOVE_V ? 0.05 : 0.02);
+  }
+}
+
+TEST_F(DragPerturbTest, FallsBackToRelativeMotionOnEdgeOnPlanes) {
+  const float aspect_ratio = 1.6f;
+  auto expect_relative = [&](mjtMouse action, mjtNum x, mjtNum y, mjtNum dx, mjtNum dy) {
+    mjvPerturb pert = Grab(action == mjMOUSE_ROTATE_V ? mjPERT_ROTATE : mjPERT_TRANSLATE);
+    mjvPerturb relative = pert;
+    DragPerturb(m_, d_, &cam_, &pert, action, x, y, dx, dy, aspect_ratio);
+    MovePerturb(m_, d_, &cam_, &relative, action, dx, dy, aspect_ratio);
+    for (int i = 0; i < 3; i++) {
+      EXPECT_EQ(pert.refselpos[i], relative.refselpos[i]);
+      EXPECT_EQ(pert.refpos[i], relative.refpos[i]);
+    }
+    for (int i = 0; i < 4; i++) {
+      EXPECT_EQ(pert.refquat[i], relative.refquat[i]);
+    }
+  };
+
+  // Looking straight down, the vertical plane is seen edge-on.
+  cam_.elevation = -90.0;
+  expect_relative(mjMOUSE_MOVE_V, 0.6, 0.4, 0.05, -0.05);
+
+  // Looking almost level, the cursor near the top of the view points above
+  // the horizon and misses the horizontal plane below the camera.
+  cam_.elevation = -10.0;
+  expect_relative(mjMOUSE_MOVE_H, 0.5, 0.02, 0.0, -0.01);
+
+  // Rotations are relative.
+  cam_.elevation = -30.0;
+  expect_relative(mjMOUSE_ROTATE_V, 0.6, 0.4, 0.05, -0.05);
+}
+
 }  // namespace
 }  // namespace mujoco::studio

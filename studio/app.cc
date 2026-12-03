@@ -924,7 +924,8 @@ void App::HandleMouseEvents() {
       if (active != perturb_.active) {
         InitPerturb(model(), data(), &camera_, &perturb_, active);
       }
-      MovePerturb(model(), data(), &camera_, &perturb_, action, mouse_dx, mouse_dy, aspect_ratio);
+      DragPerturb(model(), data(), &camera_, &perturb_, action, mouse_x, mouse_y, mouse_dx,
+                  mouse_dy, aspect_ratio);
     }
   }
 

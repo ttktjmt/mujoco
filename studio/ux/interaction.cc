@@ -319,6 +319,65 @@ static void MakePickRay(mjtNum pos[3], mjtNum ray[3], const mjrCamera& camera, f
   }
 }
 
+// Drag planes seen more edge-on than this cosine fall back to MovePerturb.
+static constexpr mjtNum kMinDragPlaneFacing = 0.05;
+
+// Intersects the view ray through the cursor (`x`, `y`) with the plane through
+// `point` with unit `normal`. Returns false if the ray misses the plane in
+// front of the camera or hits it beyond the far clipping plane.
+static bool CursorOnPlane(mjtNum hit[3], const mjrCamera& camera, mjtNum x, mjtNum y,
+                          float aspect_ratio, const mjtNum point[3], const mjtNum normal[3]) {
+  mjtNum ray_pos[3], ray_dir[3];
+  MakePickRay(ray_pos, ray_dir, camera, x, 1 - y, aspect_ratio);
+  const mjtNum facing = mju_dot3(ray_dir, normal);
+  if (mju_abs(facing) < mjMINVAL) {
+    return false;
+  }
+  mjtNum dif[3];
+  mju_sub3(dif, point, ray_pos);
+  const mjtNum dist = mju_dot3(dif, normal) / facing;
+  if (dist <= 0) {
+    return false;
+  }
+  mju_addScl3(hit, ray_pos, ray_dir, dist);
+
+  const mjtNum camera_pos[3] = {camera.pos[0], camera.pos[1], camera.pos[2]};
+  const mjtNum forward[3] = {camera.forward[0], camera.forward[1], camera.forward[2]};
+  mju_sub3(dif, hit, camera_pos);
+  return mju_dot3(dif, forward) <= camera.frustum_far;
+}
+
+void DragPerturb(const mjModel* m, const mjData* d, const mjvCamera* cam, mjvPerturb* pert,
+                 mjtMouse action, mjtNum x, mjtNum y, mjtNum reldx, mjtNum reldy,
+                 float aspect_ratio) {
+  if (action == mjMOUSE_MOVE_V || action == mjMOUSE_MOVE_H) {
+    // Drag plane through the reference point: vertical or horizontal.
+    const mjrCamera view = ViewCamera(m, d, cam, aspect_ratio);
+    const mjtNum forward[3] = {view.forward[0], view.forward[1], view.forward[2]};
+    mjtNum normal[3] = {0, 0, 1};
+    if (action == mjMOUSE_MOVE_V) {
+      normal[0] = forward[0];
+      normal[1] = forward[1];
+      normal[2] = 0;
+      mju_normalize3(normal);
+    }
+
+    // Both rays use this frame's camera, so that camera motion (e.g. tracking)
+    // does not move the reference point by itself.
+    mjtNum prev[3], curr[3];
+    if (mju_abs(mju_dot3(forward, normal)) >= kMinDragPlaneFacing &&
+        CursorOnPlane(prev, view, x - reldx, y - reldy, aspect_ratio, pert->refselpos, normal) &&
+        CursorOnPlane(curr, view, x, y, aspect_ratio, pert->refselpos, normal)) {
+      mjtNum shift[3];
+      mju_sub3(shift, curr, prev);
+      mju_addTo3(pert->refpos, shift);
+      mju_addTo3(pert->refselpos, shift);
+      return;
+    }
+  }
+  MovePerturb(m, d, cam, pert, action, reldx, reldy, aspect_ratio);
+}
+
 static PickResult PickGeom(const mjModel* m, const mjData* d, const mjtNum ray_pos[3],
                            const mjtNum ray_dir[3], const mjvOption* vis_options) {
   PickResult result;
