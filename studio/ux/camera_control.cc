@@ -94,12 +94,12 @@ bool MoveCameraWithMouse(const mjModel* m, mjvCamera* cam, bool fly_camera,
     }
 
     // Right drags move relative to the horizontal and vertical planes.
-    // In portrait viewports (0 < aspect_ratio < 1), fovy is reinterpreted as
-    // fovx so the vertical world span expands by 1 / aspect_ratio while
-    // mjv_moveCamera scales both axes by the horizontal span.
+    // mjv_moveCamera expects both deltas in units of the vertical frustum span.
     if (right) {
-      const float pan_dy = dy * PortraitFovScale(cam, input.aspect_ratio);
-      mjv_moveCamera(m, input.shift ? mjMOUSE_MOVE_H : mjMOUSE_MOVE_V, dx, pan_dy, cam);
+      mjtNum pan_dx = dx;
+      mjtNum pan_dy = dy;
+      DragToFrustumUnits(m, cam, input.aspect_ratio, &pan_dx, &pan_dy);
+      mjv_moveCamera(m, input.shift ? mjMOUSE_MOVE_H : mjMOUSE_MOVE_V, pan_dx, pan_dy, cam);
       moved = true;
     }
   }

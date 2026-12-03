@@ -150,14 +150,27 @@ TEST_F(CameraControlTest, RightDragScalesVerticalPlanarPanInPortrait) {
   EXPECT_TRUE(MoveCameraWithMouse(model_, &camera_, /*fly_camera=*/false, portrait_h));
   ExpectSameCamera(camera_, expected_h);
 
-  // Landscape (> 1:1) leaves dy unchanged.
+  // Landscape (> 1:1) leaves dy unchanged and widens dx by aspect_ratio.
   mjv_defaultFreeCamera(model_, &camera_);
+  constexpr float kLandscapeAspect = 16.0f / 9.0f;
   CameraInput landscape = Drag(kDx, kDy);
   landscape.right_button = kButtonPressed;
-  landscape.aspect_ratio = 16.0f / 9.0f;
-  const mjvCamera expected_landscape = Moved({{mjMOUSE_MOVE_V, kDx, kDy}});
+  landscape.aspect_ratio = kLandscapeAspect;
+  const mjvCamera expected_landscape = Moved(
+      {{mjMOUSE_MOVE_V, static_cast<mjtNum>(kDx) * static_cast<mjtNum>(kLandscapeAspect), kDy}});
   EXPECT_TRUE(MoveCameraWithMouse(model_, &camera_, /*fly_camera=*/false, landscape));
   ExpectSameCamera(camera_, expected_landscape);
+}
+
+TEST_F(CameraControlTest, RightDragPansWithTheCursorInLandscape) {
+  // dx is a fraction of the view width, aspect_ratio times the vertical span.
+  constexpr float kLandscapeAspect = 2.0f;
+  CameraInput input = Drag(kDx, kDy);
+  input.right_button = kButtonPressed;
+  input.aspect_ratio = kLandscapeAspect;
+  const mjvCamera expected = Moved({{mjMOUSE_MOVE_V, kDx * kLandscapeAspect, kDy}});
+  EXPECT_TRUE(MoveCameraWithMouse(model_, &camera_, /*fly_camera=*/false, input));
+  ExpectSameCamera(camera_, expected);
 }
 
 TEST_F(CameraControlTest, CtrlDragMovesNothing) {
