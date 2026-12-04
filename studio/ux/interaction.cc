@@ -322,6 +322,9 @@ static void MakePickRay(mjtNum pos[3], mjtNum ray[3], const mjrCamera& camera, f
 // Drag planes seen more edge-on than this cosine fall back to MovePerturb.
 static constexpr mjtNum kMinDragPlaneFacing = 0.05;
 
+// Largest horizontal drag step, as a multiple of MovePerturb's step.
+static constexpr mjtNum kMaxDragPlaneShift = 4.0;
+
 // Intersects the view ray through the cursor (`x`, `y`) with the plane through
 // `point` with unit `normal`. Returns false if the ray misses the plane in
 // front of the camera or hits it beyond the far clipping plane.
@@ -351,15 +354,12 @@ void DragPerturb(const mjModel* m, const mjData* d, const mjvCamera* cam, mjvPer
                  mjtMouse action, mjtNum x, mjtNum y, mjtNum reldx, mjtNum reldy,
                  float aspect_ratio) {
   if (action == mjMOUSE_MOVE_V || action == mjMOUSE_MOVE_H) {
-    // Drag plane through the reference point: vertical or horizontal.
+    // Drag plane through the reference point: screen-parallel or horizontal.
     const mjrCamera view = ViewCamera(m, d, cam, aspect_ratio);
     const mjtNum forward[3] = {view.forward[0], view.forward[1], view.forward[2]};
     mjtNum normal[3] = {0, 0, 1};
     if (action == mjMOUSE_MOVE_V) {
-      normal[0] = forward[0];
-      normal[1] = forward[1];
-      normal[2] = 0;
-      mju_normalize3(normal);
+      mju_copy3(normal, forward);
     }
 
     // Both rays use this frame's camera, so that camera motion (e.g. tracking)
@@ -370,6 +370,18 @@ void DragPerturb(const mjModel* m, const mjData* d, const mjvCamera* cam, mjvPer
         CursorOnPlane(curr, view, x, y, aspect_ratio, pert->refselpos, normal)) {
       mjtNum shift[3];
       mju_sub3(shift, curr, prev);
+      // Cap horizontal steps, which grow without bound on shallow planes.
+      if (action == mjMOUSE_MOVE_H) {
+        mjvPerturb relative = *pert;
+        MovePerturb(m, d, cam, &relative, action, reldx, reldy, aspect_ratio);
+        mjtNum relative_shift[3];
+        mju_sub3(relative_shift, relative.refselpos, pert->refselpos);
+        const mjtNum limit = kMaxDragPlaneShift * mju_norm3(relative_shift);
+        const mjtNum length = mju_norm3(shift);
+        if (length > limit) {
+          mju_scl3(shift, shift, limit / length);
+        }
+      }
       mju_addTo3(pert->refpos, shift);
       mju_addTo3(pert->refselpos, shift);
       return;

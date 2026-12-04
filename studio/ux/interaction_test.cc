@@ -527,6 +527,8 @@ TEST_F(DragPerturbTest, TracksCursorWhenLookingDown) {
   cam_.elevation = -60.0;
   const float aspect_ratio = 1.6f;
   const mjrCamera view = ViewCamera(m_, d_, &cam_, aspect_ratio);
+  const mjtNum camera_pos[3] = {view.pos[0], view.pos[1], view.pos[2]};
+  const mjtNum forward[3] = {view.forward[0], view.forward[1], view.forward[2]};
   for (mjtMouse action : {mjMOUSE_MOVE_V, mjMOUSE_MOVE_H}) {
     SCOPED_TRACE(action == mjMOUSE_MOVE_V ? "MOVE_V" : "MOVE_H");
     mjvPerturb pert = Grab(mjPERT_TRANSLATE);
@@ -550,7 +552,10 @@ TEST_F(DragPerturbTest, TracksCursorWhenLookingDown) {
 
     // The reference point stays on the drag plane and moves the body frame.
     if (action == mjMOUSE_MOVE_V) {
-      EXPECT_NEAR(pert.refselpos[1], start[1], 1e-5);
+      mjtNum start_dif[3], end_dif[3];
+      mju_sub3(start_dif, start, camera_pos);
+      mju_sub3(end_dif, pert.refselpos, camera_pos);
+      EXPECT_NEAR(mju_dot3(end_dif, forward), mju_dot3(start_dif, forward), 1e-5);
     } else {
       EXPECT_NEAR(pert.refselpos[2], start[2], 1e-5);
     }
@@ -562,6 +567,75 @@ TEST_F(DragPerturbTest, TracksCursorWhenLookingDown) {
     ProjectToViewport(view, aspect_ratio, relative.refselpos, &rx, &ry);
     EXPECT_GT(mju_abs(ry - y), action == mjMOUSE_MOVE_V ? 0.05 : 0.02);
   }
+}
+
+TEST_F(DragPerturbTest, ScreenParallelDragTracksCursorAtAnyElevation) {
+  // Looking straight down or nearly so, starting away from the body. The
+  // reference point moves with the cursor at a constant depth.
+  const float aspect_ratio = 1.6f;
+  for (mjtNum elevation : {-80.0, -89.0, -90.0}) {
+    SCOPED_TRACE(elevation);
+    cam_.elevation = elevation;
+    const mjrCamera view = ViewCamera(m_, d_, &cam_, aspect_ratio);
+    const mjtNum camera_pos[3] = {view.pos[0], view.pos[1], view.pos[2]};
+    const mjtNum forward[3] = {view.forward[0], view.forward[1], view.forward[2]};
+    mjvPerturb pert = Grab(mjPERT_TRANSLATE);
+    mjtNum dif[3];
+    mju_sub3(dif, pert.refselpos, camera_pos);
+    const mjtNum depth = mju_dot3(dif, forward);
+    mjtNum px0, py0;
+    ProjectToViewport(view, aspect_ratio, pert.refselpos, &px0, &py0);
+
+    mjtNum x = 0.3, y = 0.7;
+    const mjtNum x0 = x, y0 = y;
+    const mjtNum dx = 0.01, dy = -0.02;
+    for (int i = 0; i < 10; i++) {
+      x += dx;
+      y += dy;
+      DragPerturb(m_, d_, &cam_, &pert, mjMOUSE_MOVE_V, x, y, dx, dy, aspect_ratio);
+
+      mjtNum px, py;
+      ProjectToViewport(view, aspect_ratio, pert.refselpos, &px, &py);
+      EXPECT_NEAR(px - px0, x - x0, 1e-5);
+      EXPECT_NEAR(py - py0, y - y0, 1e-5);
+      mju_sub3(dif, pert.refselpos, camera_pos);
+      EXPECT_NEAR(mju_dot3(dif, forward), depth, 1e-5);
+    }
+  }
+}
+
+TEST_F(DragPerturbTest, CapsHorizontalDragOnShallowPlane) {
+  // Looking 10 deg down, tracking the cursor on the horizontal plane would move
+  // the reference point 2.6 m for a drag of 0.12 of the view height.
+  cam_.elevation = -10.0;
+  const float aspect_ratio = 1.6f;
+  const mjrCamera view = ViewCamera(m_, d_, &cam_, aspect_ratio);
+  mjvPerturb pert = Grab(mjPERT_TRANSLATE);
+  mjvPerturb relative = pert;
+  const mjtNum start[3] = {pert.refselpos[0], pert.refselpos[1], pert.refselpos[2]};
+  mjtNum x, y;
+  ProjectToViewport(view, aspect_ratio, pert.refselpos, &x, &y);
+
+  const mjtNum dy = -0.005;
+  for (int i = 0; i < 24; i++) {
+    y += dy;
+    DragPerturb(m_, d_, &cam_, &pert, mjMOUSE_MOVE_H, x, y, 0, dy, aspect_ratio);
+    MovePerturb(m_, d_, &cam_, &relative, mjMOUSE_MOVE_H, 0, dy, aspect_ratio);
+  }
+
+  // Every step is capped and stays on the horizontal plane.
+  mjtNum moved[3], relative_moved[3];
+  mju_sub3(moved, pert.refselpos, start);
+  mju_sub3(relative_moved, relative.refselpos, start);
+  EXPECT_NEAR(mju_norm3(moved), 4 * mju_norm3(relative_moved), 1e-5);
+  EXPECT_NEAR(moved[2], 0, 1e-5);
+
+  // On screen, it lags the cursor, but less than MovePerturb.
+  mjtNum px, py, rx, ry;
+  ProjectToViewport(view, aspect_ratio, pert.refselpos, &px, &py);
+  ProjectToViewport(view, aspect_ratio, relative.refselpos, &rx, &ry);
+  EXPECT_GT(py, y);
+  EXPECT_LT(py, ry);
 }
 
 TEST_F(DragPerturbTest, FallsBackToRelativeMotionOnEdgeOnPlanes) {
@@ -580,9 +654,9 @@ TEST_F(DragPerturbTest, FallsBackToRelativeMotionOnEdgeOnPlanes) {
     }
   };
 
-  // Looking straight down, the vertical plane is seen edge-on.
-  cam_.elevation = -90.0;
-  expect_relative(mjMOUSE_MOVE_V, 0.6, 0.4, 0.05, -0.05);
+  // Looking level, the horizontal plane is seen edge-on.
+  cam_.elevation = 0.0;
+  expect_relative(mjMOUSE_MOVE_H, 0.6, 0.6, 0.05, -0.05);
 
   // Looking almost level, the cursor near the top of the view points above
   // the horizon and misses the horizontal plane below the camera.
