@@ -924,8 +924,21 @@ void App::HandleMouseEvents() {
       if (active != perturb_.active) {
         InitPerturb(model(), data(), &camera_, &perturb_, active);
       }
-      DragPerturb(model(), data(), &camera_, &perturb_, action, mouse_x, mouse_y, mouse_dx,
-                  mouse_dy, aspect_ratio);
+      if (active == mjPERT_TRANSLATE) {
+        // Translations follow the cursor on a plane parallel to the screen,
+        // horizontal with Shift, or vertical with Alt (right drags only, as
+        // Alt + left drags stand in for right drags).
+        DragPlane plane = DragPlane::SCREEN;
+        if (io.KeyShift) {
+          plane = DragPlane::HORIZONTAL;
+        } else if (io.KeyAlt && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+          plane = DragPlane::VERTICAL;
+        }
+        DragPerturb(model(), data(), &camera_, &perturb_, plane, mouse_x, mouse_y, mouse_dx,
+                    mouse_dy, aspect_ratio);
+      } else {
+        MovePerturb(model(), data(), &camera_, &perturb_, action, mouse_dx, mouse_dy, aspect_ratio);
+      }
     }
   }
 

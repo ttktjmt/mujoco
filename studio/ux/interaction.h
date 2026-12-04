@@ -104,15 +104,23 @@ void InitPerturb(const mjModel* m, const mjData* d, const mjvCamera* cam, mjvPer
 void MovePerturb(const mjModel* m, const mjData* d, const mjvCamera* cam, mjvPerturb* pert,
                  mjtMouse action, mjtNum reldx, mjtNum reldy, float aspect_ratio = 1.0f);
 
-// Moves the perturbation like MovePerturb, but translations follow the cursor
-// on a plane through the reference point: parallel to the screen for
-// mjMOUSE_MOVE_V, and horizontal for mjMOUSE_MOVE_H, whose steps are capped at
-// 4 times MovePerturb's. `x` and `y` are the cursor position and `reldx` and
-// `reldy` its motion, normalized by the viewport size with a top-left origin.
-// Falls back to MovePerturb when the plane is seen edge-on or the cursor ray
-// misses it.
+// Planes through the perturbation's reference point that DragPerturb moves it
+// along.
+enum class DragPlane {
+  SCREEN,      // Parallel to the screen.
+  HORIZONTAL,  // Horizontal.
+  VERTICAL,    // Vertical, facing the camera.
+};
+
+// Translates the perturbation so that its reference point follows the cursor on
+// `plane`. Steps on the horizontal and vertical planes, which grow without
+// bound as the plane turns edge-on, are capped at 4 times MovePerturb's. `x`
+// and `y` are the cursor position and `reldx` and `reldy` its motion,
+// normalized by the viewport size with a top-left origin. Falls back to
+// MovePerturb's mjMOUSE_MOVE_H for the horizontal plane, and mjMOUSE_MOVE_V
+// otherwise, when the plane is seen edge-on or the cursor ray misses it.
 void DragPerturb(const mjModel* m, const mjData* d, const mjvCamera* cam, mjvPerturb* pert,
-                 mjtMouse action, mjtNum x, mjtNum y, mjtNum reldx, mjtNum reldy,
+                 DragPlane plane, mjtNum x, mjtNum y, mjtNum reldx, mjtNum reldy,
                  float aspect_ratio = 1.0f);
 
 }  // namespace mujoco::studio
