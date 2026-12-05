@@ -1911,11 +1911,13 @@ void App::HelpGui() {
   // With ConfigMacOSXBehaviors, imgui swaps the Cmd and Ctrl keys, so
   // ImGuiMod_Ctrl chords and io.KeyCtrl match the Command key on macOS.
   const char* mod = ImGui::GetIO().ConfigMacOSXBehaviors ? "Cmd" : "Ctrl";
+  // io.KeyAlt matches the Option key on macOS.
+  const char* alt = ImGui::GetIO().ConfigMacOSXBehaviors ? "Opt" : "Alt";
 
   const float pad = ImGui::GetStyle().ItemSpacing.x;
   const float indent = pad * 2;
   const float col0 = ImGui::CalcTextSize("Toggle Fullscreen").x + pad;
-  const float col1 = ImGui::CalcTextSize("Ctrl+R-Dblclick").x + pad + indent;
+  const float col1 = ImGui::CalcTextSize("Cmd+[Sh+]R-Drag").x + pad + indent;
   const float col2 = ImGui::CalcTextSize("Center of Mass").x + pad + indent;
   const float col3 = ImGui::CalcTextSize("M").x + pad + indent;
   ImGui::Dummy(ImVec2(col0 + col1 + col2 + col3, 0));
@@ -1957,6 +1959,7 @@ void App::HelpGui() {
   ImGui::Text("Select Parent");
   ImGui::Text("Rotate Object");
   ImGui::Text("Move Object");
+  ImGui::Text("Move Vertically");
   ImGui::SeparatorText("Visualization");
   ImGui::Text("Cycle Frames");
   ImGui::Text("Cycle Labels");
@@ -1996,7 +1999,8 @@ void App::HelpGui() {
   ImGui::Text("Dblclick");
   ImGui::Text("PgUp");
   ImGui::Text("%s+L-Drag", mod);
-  ImGui::Text("%s+R-Drag", mod);
+  ImGui::Text("%s+[Sh+]R-Drag", mod);
+  ImGui::Text("%s+%s+R-Drag", mod, alt);
   ImGui::SeparatorText("");
   ImGui::Text("F6");
   ImGui::Text("F7");
